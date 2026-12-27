@@ -26,6 +26,8 @@ In both modes:
   several positions, but not a long and a short in the same market.
 - Orders are market or limit. Take profit and stop loss can be set on the order, picked on the chart and
   changed later.
+- Drag the position line or its ↕ label to preview and set a take profit or stop loss. The side of
+  the current market price determines which exit you set. Drag an existing exit line to move it.
 - If the price reaches a position's liquidation price, the position closes and its whole margin is lost.
 - The defaults are 0.02% maker fee, 0.05% taker fee, 0.05% slippage and 25% tax on net profit. **Default
   Fees & Tax** on the home page changes them for new sessions, and each session can change its own.
@@ -40,6 +42,17 @@ retracement, Gann box, path, and long and short position boxes. Drawings are sav
 
 Hold `Ctrl`, or turn on the magnet button, to snap a point to the candle's high or low. Close to the
 body it snaps to the open or close.
+
+Open **Indicators** to plot scripts on the chart. The editor supports named series, `open`, `high`,
+`low`, `close`, `sma(series, period)`, `ema(series, period)`, and `plot(series)`. Scripts use the
+candles available at the current playback time. The editor saves the applied script locally. Apply
+an empty script to remove the lines.
+
+```python
+fast = ema(close, 9)
+plot(fast)
+plot(sma(close, 20))
+```
 
 | Key | Action |
 | --- | --- |

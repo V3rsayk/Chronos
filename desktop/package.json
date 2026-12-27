@@ -1,6 +1,6 @@
 {
   "name": "chronos-desktop",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Chronos desktop market replay and blind-practice terminal",
   "private": true,
   "homepage": "http://localhost",

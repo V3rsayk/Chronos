@@ -15,6 +15,8 @@ const BACKGROUND_COLOR = '#061f27'
 const SPLASH_WIDTH = 360
 const SPLASH_HEIGHT = 260
 const STATE_SAVE_DEBOUNCE_MS = 250
+// The app keeps its origin across upgrades, so revalidate the HTML before loading its bundles.
+const APP_NAVIGATION_OPTIONS = { extraHeaders: 'Cache-Control: no-cache\r\n' }
 
 const DESKTOP_DIR = path.dirname(fileURLToPath(import.meta.url))
 
@@ -229,7 +231,7 @@ async function startApplication() {
     mainWindow = null
   })
 
-  await mainWindow.loadURL(`${baseUrl}/`)
+  await mainWindow.loadURL(`${baseUrl}/`, APP_NAVIGATION_OPTIONS)
   watchBackend()
 }
 
@@ -257,8 +259,8 @@ async function offerRestart() {
     const page = new URL(mainWindow.webContents.getURL())
     baseUrl = await backend.start()
     if (isQuitting) return
-    if (page.origin === baseUrl) mainWindow.webContents.reload()
-    else await mainWindow.loadURL(`${baseUrl}/${page.hash}`)
+    if (page.origin === baseUrl) mainWindow.webContents.reloadIgnoringCache()
+    else await mainWindow.loadURL(`${baseUrl}/${page.hash}`, APP_NAVIGATION_OPTIONS)
     watchBackend()
   } catch (error) {
     await handleStartupError(error)

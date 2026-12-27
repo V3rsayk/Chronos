@@ -23,9 +23,10 @@ export function createProfile(t) {
 export function spawnApp(profile, extraEnv = {}) {
   const env = { ...process.env, CHRONOS_DATA: path.join(profile, 'data'), ...extraEnv }
   delete env.ELECTRON_RUN_AS_NODE
+  const packagedApp = process.env.CHRONOS_TEST_EXE
   return spawn(
-    String(electronBinary),
-    ['--inspect=0', DESKTOP_DIR, `--user-data-dir=${path.join(profile, 'user')}`],
+    packagedApp || String(electronBinary),
+    ['--inspect=0', ...(packagedApp ? [] : [DESKTOP_DIR]), `--user-data-dir=${path.join(profile, 'user')}`],
     // Outside node_modules, require('electron') can only mean Electron's own module.
     { cwd: profile, env, stdio: ['ignore', 'ignore', 'pipe'] },
   )

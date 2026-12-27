@@ -30,6 +30,7 @@ import {
   computeRiskReward,
   formatSignedUsd,
   hitTestOverlays,
+  positionExitPreview,
   projectOrderPnl,
   projectPositionPnl,
   renderOverlayAxisBadges,
@@ -94,6 +95,7 @@ type InteractionState =
       lastX: number
       lastY: number
       unlockedY: boolean
+      clickToCut: boolean
     }
   | { kind: 'drag_price_axis'; lastY: number }
   | { kind: 'drag_time_axis'; lastX: number }
@@ -113,6 +115,12 @@ type InteractionState =
       originPoints: AnchorPoint[]
       currentPoints: AnchorPoint[]
       moved: boolean
+    }
+  | {
+      kind: 'drag_position_exit'
+      id: string
+      startY: number
+      preview: OverlayDragPreview | null
     }
   | {
       kind: 'drag_overlay'
@@ -302,7 +310,7 @@ export class TradingChartEngine {
       this.interaction = null
       this.lastMagnet = null
       this.initViewport(next.candles)
-    } else if (!this.hasInitializedViewport && next.candles.length > 0) {
+    } else if (next.candles.length > 0 && (!this.hasInitializedViewport || prev?.candles.length === 0)) {
       this.initViewport(next.candles)
     } else if (tfChanged && prev) {
       this.requestedHistoryForOldest = null
@@ -546,6 +554,7 @@ export class TradingChartEngine {
   }
 
   private activeOverlayPreview(): OverlayDragPreview | null {
+    if (this.interaction?.kind === 'drag_position_exit') return this.interaction.preview
     if (this.interaction?.kind !== 'drag_overlay') return null
     return {
       kind: this.interaction.hit.kind,
@@ -593,7 +602,7 @@ export class TradingChartEngine {
       this.canvas.style.cursor = 'grabbing'
       return
     }
-    if (this.interaction?.kind === 'drag_overlay') {
+    if (this.interaction?.kind === 'drag_overlay' || this.interaction?.kind === 'drag_position_exit') {
       this.canvas.style.cursor = 'ns-resize'
       return
     }
@@ -684,7 +693,10 @@ export class TradingChartEngine {
     this.hover = { x, y }
     this.canvas.setPointerCapture(event.pointerId)
     this.pointers.set(event.pointerId, { x, y })
-    if (this.pointers.size > 1) return
+    if (this.pointers.size > 1) {
+      if (this.interaction?.kind === 'pan_plot') this.interaction.clickToCut = false
+      return
+    }
 
     const zone = hitAxisZone(
       x,
@@ -707,7 +719,8 @@ export class TradingChartEngine {
     if (zone === 'corner') return
 
     if (this.scene.pickMode) {
-      this.handlePickClick(x, y)
+      if (this.scene.pickMode.kind === 'replay_cut') this.startPan(x, y, true)
+      else this.handlePickClick(x, y)
       return
     }
 
@@ -734,7 +747,12 @@ export class TradingChartEngine {
           this.callbacks.onCancelOrder?.(overlayHit.id)
           return
         }
-        this.interaction = {
+        this.interaction = overlayHit.kind === 'position_entry' ? {
+          kind: 'drag_position_exit',
+          id: overlayHit.id,
+          startY: y,
+          preview: null,
+        } : {
           kind: 'drag_overlay',
           hit: overlayHit as OverlayHit & { kind: OverlayDragKind },
           originPrice: overlayHit.price,
@@ -791,6 +809,10 @@ export class TradingChartEngine {
       this.callbacks.onSelectDrawing?.(null)
     }
 
+    this.startPan(x, y, false)
+  }
+
+  private startPan(x: number, y: number, clickToCut: boolean): void {
     this.interaction = {
       kind: 'pan_plot',
       startX: x,
@@ -798,6 +820,7 @@ export class TradingChartEngine {
       lastX: x,
       lastY: y,
       unlockedY: this.viewport.yMode === 'manual',
+      clickToCut,
     }
     this.updateCursor(x, y)
   }
@@ -808,14 +831,12 @@ export class TradingChartEngine {
     if (!pick) return
 
     if (pick.kind === 'replay_cut') {
-      if (scene.candles.length === 0) return
-      const bar = clamp(
-        Math.round(xToBar(x, this.viewport.leftBar, this.viewport.rightBar, this.geom.plotWidth)),
-        0,
-        scene.candles.length - 1,
+      if (!this.isInsidePlot(x, y)) return
+      const bar = Math.round(
+        xToBar(x, this.viewport.leftBar, this.viewport.rightBar, this.geom.plotWidth),
       )
-      const time = barToTime(scene.candles, bar, TF_MINUTES[scene.timeframe])
-      this.callbacks.onPickReplayCut?.(Math.round(time + (scene.startEpochMin ?? 0)))
+      const candle = scene.candles[bar]
+      if (candle) this.callbacks.onPickReplayCut?.(candle[0] + (scene.startEpochMin ?? 0))
       return
     }
 
@@ -1011,6 +1032,10 @@ export class TradingChartEngine {
         return
       }
       case 'pan_plot': {
+        if (active.clickToCut) {
+          if (Math.hypot(x - active.startX, y - active.startY) <= DRAG_COMMIT_PX) return
+          active.clickToCut = false
+        }
         if (!active.unlockedY && Math.abs(y - active.startY) > UNLOCK_Y_DRAG_PX) {
           active.unlockedY = true
         }
@@ -1029,6 +1054,14 @@ export class TradingChartEngine {
         }
         this.notifyViewport()
         this.checkHistoryLoad()
+        return
+      }
+      case 'drag_position_exit': {
+        const snap = this.snapPointer(x, y)
+        active.preview = Math.abs(y - active.startY) > DRAG_COMMIT_PX
+          ? positionExitPreview(active.id, snap.price, scene)
+          : null
+        this.lastMagnet = active.preview && snap.snapped ? snap : null
         return
       }
       case 'drag_overlay': {
@@ -1120,7 +1153,15 @@ export class TradingChartEngine {
     const active = this.interaction
     this.interaction = null
 
-    if (active) {
+    if (active?.kind === 'pan_plot' && active.clickToCut) {
+      if (
+        this.scene.pickMode?.kind === 'replay_cut' &&
+        Math.hypot(x - active.startX, y - active.startY) <= DRAG_COMMIT_PX
+      ) {
+        this.handlePickClick(x, y)
+      }
+    } else if (active) {
+      if (active.kind === 'drag_position_exit') this.handleInteractionMove(active, x, y)
       this.commitInteraction(active)
     } else if (
       this.draft &&
@@ -1147,6 +1188,15 @@ export class TradingChartEngine {
   private commitInteraction(active: NonNullable<InteractionState>): void {
     const scene = this.scene!
     switch (active.kind) {
+      case 'drag_position_exit': {
+        const exit = active.preview
+        if (exit) {
+          this.callbacks.onUpdatePositionTpSl?.(
+            exit.id, exit.kind === 'position_tp' ? { tpPrice: exit.price } : { slPrice: exit.price },
+          )
+        }
+        return
+      }
       case 'drag_overlay': {
         if (!active.moved || Math.abs(active.currentPrice - active.originPrice) <= 1e-9) return
         const validPrice = clampOverlayDragPrice(active.hit, active.currentPrice, scene)
@@ -1361,6 +1411,7 @@ export class TradingChartEngine {
     if (
       active &&
       (active.kind === 'drag_overlay' ||
+        active.kind === 'drag_position_exit' ||
         active.kind === 'drag_drawing_handle' ||
         active.kind === 'drag_drawing_body' ||
         active.kind === 'create_position')
@@ -1397,6 +1448,7 @@ export class TradingChartEngine {
     const wantsSnap =
       this.scene.activeTool !== 'cursor' ||
       active?.kind === 'drag_overlay' ||
+      active?.kind === 'drag_position_exit' ||
       active?.kind === 'drag_drawing_handle' ||
       active?.kind === 'create_position' ||
       isOneAnchorBodyDrag ||
@@ -1430,6 +1482,7 @@ export class TradingChartEngine {
 
     this.paintHighlightOverlay()
     this.paintCandlesAndVolume()
+    this.paintIndicators()
 
     const drawCtx = this.drawingContext()
     const visibleDrawings = this.effectiveDrawings()
@@ -1565,6 +1618,39 @@ export class TradingChartEngine {
     if (toX < this.geom.plotWidth) ctx.fillRect(toX, this.geom.plotTop, this.geom.plotWidth - toX, h)
     ctx.fillStyle = 'rgba(240, 190, 82, 0.06)'
     if (toX > fromX) ctx.fillRect(fromX, this.geom.plotTop, toX - fromX, h)
+  }
+
+  private paintIndicators(): void {
+    const { indicatorSeries } = this.scene!
+    if (!indicatorSeries?.length) return
+    const ctx = this.context
+    const { leftBar, rightBar, priceLow, priceHigh, scaleMode } = this.viewport
+    const { plotWidth, priceTop, priceBottom } = this.geom
+    const colors = ['#7fbafa', '#f0be52', '#d2a4f5', '#55d6ba']
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(0, priceTop, plotWidth, priceBottom - priceTop)
+    ctx.clip()
+    ctx.lineWidth = 1.5
+    indicatorSeries.forEach((values, i) => {
+      ctx.strokeStyle = colors[i % colors.length]
+      ctx.beginPath()
+      let started = false
+      for (let bar = Math.max(0, Math.floor(leftBar)); bar <= Math.min(values.length - 1, Math.ceil(rightBar)); bar++) {
+        const price = values[bar]
+        if (price === null || (scaleMode === 'log' && price <= 0)) {
+          started = false
+          continue
+        }
+        const x = barToX(bar, leftBar, rightBar, plotWidth)
+        const y = priceToY(price, priceLow, priceHigh, priceTop, priceBottom, scaleMode)
+        if (started) ctx.lineTo(x, y)
+        else ctx.moveTo(x, y)
+        started = true
+      }
+      ctx.stroke()
+    })
+    ctx.restore()
   }
 
   private paintCandlesAndVolume(): void {
@@ -1713,16 +1799,17 @@ export class TradingChartEngine {
     const scene = this.scene!
 
     if (pick.kind === 'replay_cut') {
-      if (scene.candles.length === 0) return
-      const bar = clamp(
-        Math.round(xToBar(this.hover.x, this.viewport.leftBar, this.viewport.rightBar, plotWidth)),
-        0,
-        scene.candles.length - 1,
+      if (this.interaction?.kind === 'pan_plot' || !this.isInsidePlot(this.hover.x, this.hover.y)) {
+        return
+      }
+      const bar = Math.round(
+        xToBar(this.hover.x, this.viewport.leftBar, this.viewport.rightBar, plotWidth),
       )
+      const candle = scene.candles[bar]
+      if (!candle) return
       const cutX = barToX(bar, this.viewport.leftBar, this.viewport.rightBar, plotWidth)
-      const cutTime = barToTime(scene.candles, bar, TF_MINUTES[scene.timeframe])
       const isUtc = scene.mode === 'replay' || scene.startEpochMin !== undefined
-      const labelTime = cutTime + (isUtc ? (scene.startEpochMin ?? 0) : 0)
+      const labelTime = candle[0] + (scene.startEpochMin ?? 0)
 
       ctx.save()
       ctx.fillStyle = 'rgba(4, 19, 24, 0.62)'

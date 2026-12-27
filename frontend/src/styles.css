@@ -591,6 +591,19 @@ textarea {
   white-space: nowrap;
 }
 
+.indicator-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 12px 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--deep);
+  color: var(--ink);
+  font-family: monospace;
+  resize: vertical;
+}
+
 .cut-banner {
   background: rgba(6, 31, 39, 0.94);
   border: 1px solid var(--brass);

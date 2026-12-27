@@ -9,6 +9,7 @@ import {
   type SimEventDto,
 } from './api'
 import { DrawingHistory } from './chart/drawings'
+import { readIndicatorScript, runIndicatorScript } from './chart/indicatorScript'
 import { TradingChart } from './chart/TradingChart'
 import {
   TF_MINUTES,
@@ -28,6 +29,7 @@ import {
 } from './chart/types'
 import { DrawingControls, type PositionOrderPrefill } from './DrawingControls'
 import { DrawingToolbar } from './DrawingToolbar'
+import { IndicatorEditor } from './IndicatorEditor'
 import { formatPrice, formatSignedCents } from './format'
 import { BrandIcon, Problem, Segmented } from './parts'
 import { PositionsPanel } from './PositionsPanel'
@@ -68,8 +70,11 @@ const makeCandleKey = (
   symbol: SymbolId,
   tf: Timeframe,
   startTs: number | null,
-  cutting: boolean,
-): string => `${symbol}|${tf}|${startTs ?? 'practice'}|${cutting ? 'cut' : 'live'}`
+  marketPreview: boolean,
+  cutRevision: number,
+): string => `${symbol}|${tf}|${startTs ?? 'practice'}|${marketPreview ? 'preview' : 'session'}|${cutRevision}`
+
+type ReplayCutMode = 'chart' | 'market' | null
 
 const TOOL_HOTKEYS: Record<string, DrawingTool> = {
   v: 'cursor',
@@ -109,9 +114,14 @@ export function SessionPage({
   initialCutMode?: boolean
   onEnd: (reveal: Reveal) => void
 }) {
-  const startCutting = initial.mode === 'replay' && initialCutMode
+  const initialReplayCut: ReplayCutMode =
+    initial.mode === 'replay' && initialCutMode ? 'market' : null
   const [state, setState] = useState<SessionState>(initial)
-  const [isCutting, setIsCutting] = useState(startCutting)
+  const [indicatorScript, setIndicatorScript] = useState(readIndicatorScript)
+  const [cutMode, setCutMode] = useState<ReplayCutMode>(initialReplayCut)
+  const [cutRevision, setCutRevision] = useState(0)
+  const isCutting = cutMode !== null
+  const showMarketPreview = cutMode === 'market'
   const [candleBundle, setCandleBundle] = useState<CandleBundle>({
     key: '',
     candles: [],
@@ -137,7 +147,8 @@ export function SessionPage({
   const [ticketPickedPrice, setTicketPickedPrice] = useState<TicketPickedPrice | null>(null)
 
   const stateRef = useRef(state)
-  const isCuttingRef = useRef(startCutting)
+  const cutModeRef = useRef<ReplayCutMode>(initialReplayCut)
+  const cutRevisionRef = useRef(0)
   const drawingsRef = useRef(drawings)
   const serverDrawingsRef = useRef<Partial<Record<SymbolId, Drawing[]>>>({})
   const loadedSymbolsRef = useRef<Set<SymbolId>>(new Set())
@@ -169,7 +180,8 @@ export function SessionPage({
         stateRef.current.activeSymbol,
         stateRef.current.activeTf,
         stateRef.current.startTs,
-        isCuttingRef.current,
+        cutModeRef.current === 'market',
+        cutRevisionRef.current,
       ),
     [],
   )
@@ -283,23 +295,26 @@ export function SessionPage({
 
   useEffect(() => () => flushStyleTimers(true), [flushStyleTimers])
 
+  const updateCutMode = useCallback((mode: ReplayCutMode) => {
+    cutModeRef.current = mode
+    setCutMode(mode)
+  }, [])
+
   const exitCutMode = useCallback(() => {
-    isCuttingRef.current = false
-    setIsCutting(false)
+    updateCutMode(null)
     setPickMode(null)
     if (location.hash.includes('?')) {
       history.replaceState(null, '', `#/session/${stateRef.current.id}`)
     }
-  }, [])
+  }, [updateCutMode])
 
   const enterCutMode = useCallback(() => {
     setIsPlaying(false)
     setPickMode(null)
-    isCuttingRef.current = true
-    setIsCutting(true)
-  }, [])
+    updateCutMode('chart')
+  }, [updateCutMode])
 
-  // Load candles for the active (symbol, tf, startTs, cutting) key atomically.
+  // Picking a cut on the current chart uses the existing session candles and viewport.
   useEffect(() => {
     let cancelled = false
     historyLoadSeqRef.current += 1
@@ -307,11 +322,10 @@ export function SessionPage({
     const symbol = state.activeSymbol
     const tf = state.activeTf
     const startTs = state.startTs
-    const cutting = isCutting
-    const reqKey = makeCandleKey(symbol, tf, startTs, cutting)
+    const reqKey = makeCandleKey(symbol, tf, startTs, showMarketPreview, cutRevision)
     const reqCursor = stateRef.current.cursorMin
 
-    const fetchInitial = cutting
+    const fetchInitial = showMarketPreview
       ? api.marketPreview(symbol, tf, undefined, 600).then((r) => ({
           candles: r.candles,
           hasMoreBefore: r.hasMoreBefore,
@@ -350,7 +364,15 @@ export function SessionPage({
     return () => {
       cancelled = true
     }
-  }, [state.id, state.activeSymbol, state.activeTf, state.startTs, isCutting, currentCandleKey])
+  }, [
+    state.id,
+    state.activeSymbol,
+    state.activeTf,
+    state.startTs,
+    showMarketPreview,
+    cutRevision,
+    currentCandleKey,
+  ])
 
   // Load persisted drawings whenever active symbol or replay cut start changes, serialized after any queued ops.
   useEffect(() => {
@@ -465,7 +487,7 @@ export function SessionPage({
       startTs: number | null,
       nextCursorMin: number,
     ) => {
-      const reqKey = makeCandleKey(symbol, tf, startTs, false)
+      const reqKey = makeCandleKey(symbol, tf, startTs, false, cutRevisionRef.current)
       const resp = await api.candles(sessionId, symbol, tf, undefined, 200)
       if (currentCandleKey() !== reqKey) return
       setCandleBundle((prev) => {
@@ -489,13 +511,13 @@ export function SessionPage({
 
   const step = useCallback(
     async (stepCandles = 1, skipClosed = false) => {
-      if ((!skipClosed && isAdvancingRef.current) || isCuttingRef.current) return
+      if ((!skipClosed && isAdvancingRef.current) || cutModeRef.current) return
       const mySeq = userOpSeqRef.current
       if (!skipClosed) isAdvancingRef.current = true
       try {
         await enqueueSessionOp(
           async () => {
-            if ((!skipClosed && userOpSeqRef.current !== mySeq) || isCuttingRef.current) return
+            if ((!skipClosed && userOpSeqRef.current !== mySeq) || cutModeRef.current) return
             const cur = stateRef.current
             const next = await api.advance(cur.id, {
               stepCandles,
@@ -503,7 +525,7 @@ export function SessionPage({
               skipClosed,
             })
             acceptState(next)
-            if ((skipClosed || userOpSeqRef.current === mySeq) && !isCuttingRef.current) {
+            if ((skipClosed || userOpSeqRef.current === mySeq) && !cutModeRef.current) {
               await refreshRecentCandles(
                 next.id,
                 next.activeSymbol,
@@ -679,7 +701,7 @@ export function SessionPage({
 
   const handlePickPositionPrice = useCallback(
     async (pos: PositionDto, kind: 'tp' | 'sl') => {
-      if (isCuttingRef.current) return
+      if (cutModeRef.current) return
       setIsPlaying(false)
       setActiveTool('cursor')
       if (pos.symbol !== stateRef.current.activeSymbol) {
@@ -688,14 +710,14 @@ export function SessionPage({
         const ok = await pendingSwitch
         if (
           !ok ||
-          isCuttingRef.current ||
+          cutModeRef.current ||
           stateRef.current.activeSymbol !== pos.symbol ||
           userOpSeqRef.current !== switchSeq
         ) {
           return
         }
       }
-      if (isCuttingRef.current) return
+      if (cutModeRef.current) return
       setPickMode({
         kind,
         side: pos.side,
@@ -824,7 +846,7 @@ export function SessionPage({
       if (isCurrentSymbol) {
         drawingsRef.current = nextList
         setDrawings(nextList)
-        if (!isCuttingRef.current) setSelectedDrawingId(tempId)
+        if (!cutModeRef.current) setSelectedDrawingId(tempId)
       }
       const hist = getHistory(draft.symbol)
       if (!hist.current) hist.push(baseList)
@@ -1047,7 +1069,7 @@ export function SessionPage({
 
   const handlePickReplayCut = useCallback(
     async (startTs: number) => {
-      if (!isCuttingRef.current || cutInFlightRef.current) return
+      if (!cutModeRef.current || cutInFlightRef.current) return
       cutInFlightRef.current = true
       setIsPlaying(false)
       flushStyleTimers(true)
@@ -1055,6 +1077,9 @@ export function SessionPage({
         await drawingQueueRef.current
         const prevStartTs = stateRef.current.startTs
         const next = await enqueueSessionOp(() => api.cut(stateRef.current.id, startTs))
+        // A cut on the same bar still resets playback and invalidates already played candles.
+        cutRevisionRef.current += 1
+        setCutRevision(cutRevisionRef.current)
         if (next.startTs !== prevStartTs) {
           serverDrawingsRef.current = {}
           loadedSymbolsRef.current.clear()
@@ -1084,14 +1109,14 @@ export function SessionPage({
       const cur = stateRef.current
       const symbol = cur.activeSymbol
       const tf = cur.activeTf
-      const cutting = isCuttingRef.current
-      const reqKey = makeCandleKey(symbol, tf, cur.startTs, cutting)
+      const marketPreview = cutModeRef.current === 'market'
+      const reqKey = makeCandleKey(symbol, tf, cur.startTs, marketPreview, cutRevisionRef.current)
       if (candleBundle.key !== reqKey || !candleBundle.hasMoreBefore) return
 
       const seq = ++historyLoadSeqRef.current
       loadingHistoryRef.current = true
       try {
-        const resp = cutting
+        const resp = marketPreview
           ? await api.marketPreview(symbol, tf, oldestTime, 600)
           : await api.candles(cur.id, symbol, tf, oldestTime, 600)
         if (currentCandleKey() !== reqKey || seq !== historyLoadSeqRef.current) return
@@ -1131,18 +1156,18 @@ export function SessionPage({
       if (event.ctrlKey || event.metaKey || event.altKey) return
 
       if (event.key === ' ') {
-        if (isCuttingRef.current || !stateRef.current.hasMore) return
+        if (cutModeRef.current || !stateRef.current.hasMore) return
         event.preventDefault()
         setIsPlaying((playing) => !playing)
         return
       }
       if (event.key === 'ArrowRight') {
-        if (isPlaying || isCuttingRef.current || !stateRef.current.hasMore) return
+        if (isPlaying || cutModeRef.current || !stateRef.current.hasMore) return
         event.preventDefault()
         void step(1, false)
         return
       }
-      if (isCuttingRef.current) return
+      if (cutModeRef.current) return
       const tool = TOOL_HOTKEYS[event.key.toLowerCase()]
       if (tool) {
         event.preventDefault()
@@ -1211,13 +1236,23 @@ export function SessionPage({
       }))
   }, [state.orders, state.activeSymbol, isCutting])
 
-  const activeKey = makeCandleKey(state.activeSymbol, state.activeTf, state.startTs, isCutting)
+  const activeKey = makeCandleKey(
+    state.activeSymbol, state.activeTf, state.startTs, showMarketPreview, cutRevision,
+  )
   const activeCandles = useMemo(
     () => (candleBundle.key === activeKey ? candleBundle.candles : []),
     [candleBundle.key, candleBundle.candles, activeKey],
   )
   const activeHasMoreBefore = candleBundle.key === activeKey ? candleBundle.hasMoreBefore : false
   const lastCandleTime = activeCandles.length > 0 ? activeCandles[activeCandles.length - 1][0] : 0
+  const indicatorSeries = useMemo(() => {
+    if (isCutting || !indicatorScript) return undefined
+    try {
+      return runIndicatorScript(indicatorScript, activeCandles)
+    } catch {
+      return undefined
+    }
+  }, [activeCandles, indicatorScript, isCutting])
 
   const activeDrawings = useMemo(
     () => (isCutting ? [] : drawings.filter((d) => d.symbol === state.activeSymbol)),
@@ -1229,11 +1264,12 @@ export function SessionPage({
       symbol: state.activeSymbol,
       symbolLabel: `${activeMeta.name} (${activeMeta.short})`,
       timeframe: state.activeTf,
-      mode: isCutting ? 'replay' : state.mode,
+      mode: state.mode,
       candles: activeCandles,
+      indicatorSeries,
       decimals,
-      nowTime: isCutting ? lastCandleTime : state.cursorMin,
-      startEpochMin: isCutting ? undefined : (state.startTs ?? undefined),
+      nowTime: showMarketPreview ? lastCandleTime : state.cursorMin,
+      startEpochMin: showMarketPreview ? undefined : (state.startTs ?? undefined),
       hasMoreBefore: activeHasMoreBefore,
       positions: chartPositions,
       orders: chartOrders,
@@ -1253,7 +1289,9 @@ export function SessionPage({
       activeMeta.name,
       activeMeta.short,
       isCutting,
+      showMarketPreview,
       activeCandles,
+      indicatorSeries,
       decimals,
       lastCandleTime,
       activeHasMoreBefore,
@@ -1324,7 +1362,7 @@ export function SessionPage({
         void handlePickReplayCut(startTs)
       },
       onCancelPickMode: () => {
-        if (isCuttingRef.current) {
+        if (cutModeRef.current) {
           exitCutMode()
         } else {
           setPickMode(null)
@@ -1418,6 +1456,7 @@ export function SessionPage({
         </div>
 
         <div className="top-bar-right">
+          <IndicatorEditor script={indicatorScript} onApply={setIndicatorScript} />
           <span className="top-clock" aria-live="off">
             {clockLabel}
           </span>
@@ -1485,10 +1524,12 @@ export function SessionPage({
           <div className="chart-shell">
             {isCutting && (
               <div className="cut-banner" role="status">
-                <span>
-                  Click any bar on the chart to place the replay start cut (switch markets or
-                  timeframes freely).
-                </span>
+                <span>Drag to browse history. Click a candle to start Replay.</span>
+                {!showMarketPreview && (
+                  <button type="button" className="mini-btn" onClick={() => updateCutMode('market')}>
+                    Latest candles
+                  </button>
+                )}
                 <button type="button" className="mini-btn" onClick={exitCutMode}>
                   Cancel
                 </button>
@@ -1610,7 +1651,7 @@ export function SessionPage({
           prefill={ticketPrefill}
           pickedPrice={ticketPickedPrice}
           onStartPick={(mode) => {
-            if (isCuttingRef.current) return
+            if (cutModeRef.current) return
             setIsPlaying(false)
             setActiveTool('cursor')
             setPickMode(mode)

@@ -93,6 +93,16 @@ test('five-market Practice and Replay workstation', {
     }
     await click('.launch-panel:first-child button.primary')
     await visible('[data-mode="practice"]')
+    await click('.top-btn[aria-haspopup="dialog"]')
+    await visible('.indicator-editor[open] textarea')
+    await page(`(() => {
+      const input = document.querySelector('#indicator-source')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'plot(sma(close, 20))')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await click('.indicator-editor button.primary')
+    await wait('!document.querySelector(".indicator-editor[open]")')
+    assert.equal(await page('localStorage.getItem("chronos.indicatorScript")'), 'plot(sma(close, 20))')
     await step()
     async function switchView(selector, symbol, tf) {
       await page('performance.clearResourceTimings()')
@@ -114,6 +124,10 @@ test('five-market Practice and Replay workstation', {
     await click('.launch-panel:nth-child(2) button.button')
     await visible('.cut-banner')
     await wait('performance.getEntriesByType("resource").some(r => r.name.includes("/preview?"))')
+    const previewPlot = await chart()
+    await mouse(previewPlot(0.20, 0.48), previewPlot(0.72, 0.48))
+    await visible('.cut-banner')
+    await visible('.chart-pill-now')
     await mouse((await chart())(0.56, 0.48))
     await visible('.step-btn:enabled')
     const notice = await wait('document.querySelector(".toast-stack .toast")?.textContent')
@@ -185,6 +199,39 @@ test('five-market Practice and Replay workstation', {
     await wait('!document.querySelector(".mkt-dot")')
     assert.equal(await page(read('') + '.then(s => s.positions[0].status)'), 'closed')
     console.log('Market position opened and closed')
+
+    const previousStart = await page(read('') + '.then(s => s.startTs)')
+    await page('performance.clearResourceTimings()')
+    const currentPlot = await chart()
+    const loadedOlder =
+      'performance.getEntriesByType("resource").some(r => r.name.includes("/candles?") && r.name.includes("before="))'
+    for (let i = 0; i < 28 && !(await page(loadedOlder)); i++) {
+      await mouse(currentPlot(0.08, 0.52), currentPlot(0.89, 0.52))
+      await chart()
+    }
+    await wait(loadedOlder)
+    await mouse(currentPlot(0.08, 0.52), currentPlot(0.89, 0.52))
+    const historicalAxis = await timeAxis()
+    await click('.top-btn-cut')
+    await visible('.cut-banner')
+    assert.equal(await timeAxis(), historicalAxis, 'Place Cut preserves the displayed history')
+    await mouse(currentPlot(0.40, 0.48), currentPlot(0.63, 0.48))
+    await visible('.cut-banner')
+    await mouse(currentPlot(0.60, 0.48))
+    await visible('.step-btn:enabled')
+    const newStart = await page(read('') + '.then(s => s.startTs)')
+    assert.ok(newStart < previousStart - 600 * 5, 'Replay starts in the older loaded history')
+    assert.equal(Date.parse((await page(clock)).replace('·', '')) / 60000, newStart)
+    await step()
+
+    const replayClock = await page(clock)
+    await page('performance.clearResourceTimings()')
+    await click('.top-btn-cut')
+    await click('.cut-banner button:first-of-type')
+    await wait('performance.getEntriesByType("resource").some(r => r.name.includes("/preview?"))')
+    await click('.cut-banner button:last-of-type')
+    await visible('.step-btn:enabled')
+    assert.equal(await page(clock), replayClock)
   } finally {
     assert.equal(await app.quit(), 0)
   }

@@ -1353,7 +1353,61 @@ describe('TradingChartEngine', () => {
     const vp = h.engine.getViewport()
     const targetX = barToX(10, vp.leftBar, vp.rightBar, GEOM.plotWidth)
     h.emitCanvas('pointerdown', { button: 0, offsetX: targetX, offsetY: 250, pointerId: 1 })
+    expect(onPickReplayCut).not.toHaveBeenCalled()
+    h.emitCanvas('pointerup', { offsetX: targetX, offsetY: 250, pointerId: 1 })
     expect(onPickReplayCut).toHaveBeenCalledWith(startEpochMin + 10 * 60)
+  })
+
+  it('pans and loads older candles while picking a Replay cut without starting playback', () => {
+    const onPickReplayCut = vi.fn()
+    const onNeedMoreHistory = vi.fn()
+    const h = mount({ onPickReplayCut, onNeedMoreHistory })
+    const candles = makeCandles(150, 1000, 5)
+    const scene = makeScene({ mode: 'replay', candles, hasMoreBefore: true })
+    h.engine.setScene(scene)
+    h.engine.fitBarRange(22, 122)
+    const before = h.engine.getViewport()
+
+    h.engine.setScene({ ...scene, pickMode: { kind: 'replay_cut' } })
+    expect(h.engine.getViewport()).toEqual(before)
+    h.emitCanvas('pointerdown', { button: 0, offsetX: 100, offsetY: 250, pointerId: 1 })
+    h.emitCanvas('pointermove', { offsetX: 400, offsetY: 250, pointerId: 1 })
+    h.emitCanvas('pointerup', { offsetX: 400, offsetY: 250, pointerId: 1 })
+    expect(h.engine.getViewport().leftBar).toBeLessThan(before.leftBar)
+    expect(onNeedMoreHistory).toHaveBeenCalledWith(candles[0][0])
+    expect(onPickReplayCut).not.toHaveBeenCalled()
+
+    // Click a blank area before the loaded bars while the older page is on its way.
+    h.emitCanvas('pointerdown', { button: 0, offsetX: 1, offsetY: 250, pointerId: 1 })
+    h.emitCanvas('pointerup', { offsetX: 1, offsetY: 250, pointerId: 1 })
+    expect(onPickReplayCut).not.toHaveBeenCalled()
+  })
+
+  it.each(['long', 'short'] as const)('creates TP and SL by dragging a %s entry line', (side) => {
+    const onUpdatePositionTpSl = vi.fn()
+    const h = mount({ onUpdatePositionTpSl })
+    const candles = makeCandles(60, 0, 5)
+    const mark = candles.at(-1)![4]
+    const pos: ChartPosition = {
+      id: 'exit-drag', symbol: 'BTCUSDT', side, entryPrice: mark, margin: 500,
+      leverage: 2, qty: 10, liqPrice: 0, tpPrice: null, slPrice: null,
+      unrealizedPnl: 0, roePct: 0,
+    }
+    h.engine.setScene(makeScene({ candles, positions: [pos] }))
+    const { priceLow, priceHigh } = h.engine.getViewport()
+    const y = (price: number) =>
+      priceToY(price, priceLow, priceHigh, GEOM.priceTop, GEOM.priceBottom, 'linear')
+    const above = (mark + priceHigh) / 2
+    const below = (mark + priceLow) / 2
+    for (const price of [mark, above, below]) {
+      h.emitCanvas('pointerdown', { button: 0, offsetX: 150, offsetY: y(mark), pointerId: 1 })
+      h.emitCanvas('pointermove', { offsetX: 150, offsetY: y(price), pointerId: 1 })
+      h.emitCanvas('pointerup', { offsetX: 150, offsetY: y(price), pointerId: 1 })
+    }
+    expect(onUpdatePositionTpSl.mock.calls).toEqual([
+      ['exit-drag', { [side === 'long' ? 'tpPrice' : 'slPrice']: expect.closeTo(above, 1) }],
+      ['exit-drag', { [side === 'long' ? 'slPrice' : 'tpPrice']: expect.closeTo(below, 1) }],
+    ])
   })
 
   it('suppresses spurious update callbacks on click-without-drag and clamps dragged overlay prices', () => {
@@ -1665,6 +1719,7 @@ describe('TradingChartEngine', () => {
     h.emitCanvas('pointermove', { offsetX: 300, offsetY: 200, pointerId: 1 })
     h.flushRaf()
     h.emitCanvas('pointerdown', { button: 0, offsetX: 300, offsetY: 200, pointerId: 1 })
+    h.emitCanvas('pointerup', { offsetX: 300, offsetY: 200, pointerId: 1 })
     expect(onPickReplayCut).not.toHaveBeenCalled()
   })
 

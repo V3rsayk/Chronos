@@ -272,6 +272,7 @@ export interface ChartScene {
   timeframe: Timeframe
   mode: ChartMode
   candles: Candle[]
+  indicatorSeries?: readonly (readonly (number | null)[])[]
   decimals: number
   nowTime: number
   startEpochMin?: number

@@ -8,6 +8,7 @@ import type {
 } from './types'
 
 export type OverlayHitKind =
+  | 'position_entry'
   | 'position_tp'
   | 'position_sl'
   | 'position_close'
@@ -68,6 +69,18 @@ export interface OverlayClampContext {
   orders: readonly ChartOrder[]
   decimals: number
   candles: readonly Candle[]
+}
+
+export function positionExitPreview(
+  id: string, price: number, scene: OverlayClampContext,
+): OverlayDragPreview | null {
+  const position = scene.positions.find((item) => item.id === id)
+  if (!position || !Number.isFinite(price)) return null
+  const mark = scene.candles.at(-1)?.[4] ?? position.entryPrice
+  if (price === mark) return null
+  const kind = (price > mark) === (position.side === 'long') ? 'position_tp' : 'position_sl'
+  const validPrice = clampOverlayDragPrice({ id, kind }, price, scene)
+  return validPrice === null ? null : { id, kind, price: validPrice }
 }
 
 const LINE_HIT_PX = 7
@@ -280,7 +293,7 @@ export function computeOverlayItems(
     if (isVisibleY(entryY)) {
       const sideLabel = pos.side === 'long' ? 'LONG' : 'SHORT'
       const roeSign = pos.roePct >= 0 ? '+' : ''
-      const label = `${sideLabel} ${formatLeverage(pos.leverage)} · ${formatSignedUsd(pos.unrealizedPnl)} (${roeSign}${pos.roePct.toFixed(1)}%)`
+      const label = `${readOnly ? '' : '↕ '}${sideLabel} ${formatLeverage(pos.leverage)} · ${formatSignedUsd(pos.unrealizedPnl)} (${roeSign}${pos.roePct.toFixed(1)}%)`
       const { pillRect, closeRect } = placePillGeometry(
         label,
         entryY,
@@ -296,7 +309,7 @@ export function computeOverlayItems(
         color: pos.side === 'long' ? COLOR_LONG : COLOR_SHORT,
         dashed: false,
         label,
-        draggable: false,
+        draggable: !readOnly,
         isDragging: false,
         pillRect,
         closeKind: readOnly ? undefined : 'position_close',
@@ -503,7 +516,7 @@ export function hitTestOverlays(
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
     if (item.draggable && pointInRect(x, y, item.pillRect)) {
-      return { kind: item.kind as OverlayDragKind, id: item.id, price: item.price }
+      return { kind: item.kind === 'entry' ? 'position_entry' : item.kind as OverlayDragKind, id: item.id, price: item.price }
     }
   }
 
@@ -513,7 +526,7 @@ export function hitTestOverlays(
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
     if (item.draggable && Math.abs(y - item.y) <= LINE_HIT_PX) {
-      return { kind: item.kind as OverlayDragKind, id: item.id, price: item.price }
+      return { kind: item.kind === 'entry' ? 'position_entry' : item.kind as OverlayDragKind, id: item.id, price: item.price }
     }
   }
 
