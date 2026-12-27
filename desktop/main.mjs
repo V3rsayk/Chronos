@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, Menu, screen, session, shell } from 'electron'
 import { createBackend, resolvePaths } from './backend.mjs'
+import { checkForStartupUpdate } from './updates.mjs'
 import {
   loadWindowState,
   MIN_WINDOW_HEIGHT,
@@ -233,6 +234,33 @@ async function startApplication() {
 
   await mainWindow.loadURL(`${baseUrl}/`, APP_NAVIGATION_OPTIONS)
   watchBackend()
+  void checkForDesktopUpdate()
+}
+
+async function checkForDesktopUpdate() {
+  if (!app.isPackaged || isQuitting) return
+  // An offline launch or an older release without a manifest must still open normally.
+  try {
+    const windowsInstaller = process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_FILE
+    const appImage = process.platform === 'linux' && Boolean(process.env.APPIMAGE)
+    const packageTypeFile = path.join(process.resourcesPath, 'package-type')
+    const deb = process.platform === 'linux' && !appImage &&
+      fs.existsSync(packageTypeFile) && fs.readFileSync(packageTypeFile, 'utf8').trim() === 'deb'
+    if (!windowsInstaller && !appImage && !deb) return
+
+    const { default: updaterModule } = await import('electron-updater')
+    const updater = appImage ? new updaterModule.AppImageUpdater() : updaterModule.autoUpdater
+    updater.on('error', (error) => console.warn('Chronos update error:', error.message))
+    await checkForStartupUpdate({
+      updater,
+      ask: (options) => dialog.showMessageBox(mainWindow, options),
+      openRelease: (url) => shell.openExternal(url),
+      canPrompt: () => !isQuitting && mainWindow !== null && !mainWindow.isDestroyed(),
+      manualInstall: deb,
+    })
+  } catch (error) {
+    console.warn('Chronos could not check for or download an update:', error.message)
+  }
 }
 
 function watchBackend() {

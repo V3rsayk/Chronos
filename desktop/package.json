@@ -1,6 +1,6 @@
 {
   "name": "chronos-desktop",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Chronos desktop market replay and blind-practice terminal",
   "private": true,
   "homepage": "http://localhost",
@@ -10,12 +10,12 @@
   "scripts": {
     "start": "electron .",
     "icons": "node scripts/generate-icons.mjs",
-    "test": "node --test test/desktop.test.mjs",
+    "test": "node --test test/desktop.test.mjs test/updates.test.mjs",
     "smoke": "node --test test/app.test.mjs",
     "prebuild:win": "node scripts/stage-uv.mjs && npm --prefix ../frontend run build",
-    "build:win": "electron-builder --win",
+    "build:win": "electron-builder --publish never --win",
     "prebuild:linux": "npm --prefix ../frontend run build",
-    "build:linux": "electron-builder --linux"
+    "build:linux": "electron-builder --linux --publish never"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
@@ -25,12 +25,18 @@
   "build": {
     "appId": "com.chronos.desktop",
     "productName": "Chronos",
+    "publish": {
+      "provider": "github",
+      "owner": "V3rsayk",
+      "repo": "Chronos"
+    },
     "directories": {
       "output": "dist",
       "buildResources": "assets"
     },
     "files": [
       "main.mjs",
+      "updates.mjs",
       "backend.mjs",
       "windowState.mjs",
       "splash.html",
@@ -45,7 +51,9 @@
       {
         "from": "../backend/chronos",
         "to": "backend/chronos",
-        "filter": ["*.py"]
+        "filter": [
+          "*.py"
+        ]
       },
       {
         "from": "../backend/pyproject.toml",
@@ -74,6 +82,7 @@
       ]
     },
     "nsis": {
+      "artifactName": "Chronos-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
@@ -88,5 +97,8 @@
       "category": "Finance",
       "maintainer": "Chronos <chronos@localhost>"
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

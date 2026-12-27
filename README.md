@@ -142,6 +142,10 @@ which makes an `.AppImage` and a `.deb`.
 On Ubuntu use the `.deb`. On recent versions the AppImage stops with `error loading libfuse.so.2` until you
 install the FUSE 2 library: the package is `libfuse2t64` since Ubuntu 24.04 and `libfuse2` before that.
 
+Installed Windows and Linux builds check GitHub for updates at startup. The Windows installer and
+AppImage builds can download an update in the app and install it when you choose **Restart and
+update**. The Debian package opens the GitHub downloads page when a new version is available.
+
 You can share either `.exe`. The other Windows computer needs no Python and no uv, only internet the
 first time Chronos starts: the bundled uv then installs the Python packages, and Python itself if there
 is none. That can take a few minutes. Later starts work offline. On Linux it works the same, except that
@@ -190,6 +194,14 @@ npm run smoke
 ```
 
 `npm run icons` makes the app icons again from `desktop/assets/icon.svg`.
+
+### Publish update files
+
+Bump the desktop version before building a release. Attach `latest.yml` and the Windows installer
+and its `.blockmap` to the matching GitHub release. Attach `latest-linux.yml`, the AppImage, and the
+Debian package from the same Linux build. Keep the filenames referenced by the manifests and
+publish all files together. Users on versions released before the updater was added need to
+install an updater-enabled build once.
 
 ### Test with real history
 
