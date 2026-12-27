@@ -1,0 +1,35 @@
+<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f3540"/>
+      <stop offset="100%" stop-color="#071e26"/>
+    </linearGradient>
+    <clipPath id="tile4"><rect x="4" y="4" width="120" height="120" rx="28"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile4)">
+    <rect x="4" y="4" width="120" height="120" fill="url(#bg4)"/>
+    <rect x="78" y="4" width="46" height="120" fill="#041318"/>
+    <g stroke="#1b434e" stroke-width="1" stroke-opacity="0.55">
+      <line x1="78" y1="36" x2="124" y2="36"/>
+      <line x1="78" y1="64" x2="124" y2="64"/>
+      <line x1="78" y1="92" x2="124" y2="92"/>
+      <line x1="101" y1="4" x2="101" y2="124"/>
+    </g>
+    <g opacity="0.22">
+      <line x1="95" y1="32" x2="95" y2="70" stroke="#7b9ea5" stroke-width="2.6"/>
+      <rect x="90" y="40" width="10" height="18" rx="2" fill="#7b9ea5"/>
+      <line x1="112" y1="24" x2="112" y2="56" stroke="#7b9ea5" stroke-width="2.6"/>
+      <rect x="107" y="30" width="10" height="18" rx="2" fill="#7b9ea5"/>
+    </g>
+    <line x1="28" y1="54" x2="28" y2="98" stroke="#e2805a" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="21" y="64" width="14" height="22" rx="3" fill="#e2805a"/>
+    <line x1="48" y1="44" x2="48" y2="88" stroke="#36c79a" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="41" y="52" width="14" height="24" rx="3" fill="#36c79a"/>
+    <line x1="66" y1="32" x2="66" y2="74" stroke="#36c79a" stroke-width="3.2" stroke-linecap="round"/>
+    <rect x="59" y="39" width="14" height="22" rx="3" fill="#36c79a"/>
+    <line x1="78" y1="14" x2="78" y2="114" stroke="#f0be52" stroke-width="4" stroke-dasharray="6 5" stroke-linecap="round"/>
+    <circle cx="78" cy="64" r="14" fill="#f0be52"/>
+    <path d="M 74 57 L 86 64 L 74 71 Z" fill="#05181f"/>
+  </g>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="#245764" stroke-width="1.5"/>
+</svg>

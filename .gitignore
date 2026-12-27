@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.stage/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+data/
+.agents/
+.claude/
+skills-lock.json

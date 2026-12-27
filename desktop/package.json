@@ -1,0 +1,92 @@
+{
+  "name": "chronos-desktop",
+  "version": "2.0.0",
+  "description": "Chronos desktop market replay and blind-practice terminal",
+  "private": true,
+  "homepage": "http://localhost",
+  "author": "Chronos <chronos@localhost>",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "node --test test/desktop.test.mjs",
+    "smoke": "node --test test/app.test.mjs",
+    "prebuild:win": "node scripts/stage-uv.mjs && npm --prefix ../frontend run build",
+    "build:win": "electron-builder --win",
+    "prebuild:linux": "npm --prefix ../frontend run build",
+    "build:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.chronos.desktop",
+    "productName": "Chronos",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.mjs",
+      "backend.mjs",
+      "windowState.mjs",
+      "splash.html",
+      "assets/icon.png",
+      "assets/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist"
+      },
+      {
+        "from": "../backend/chronos",
+        "to": "backend/chronos",
+        "filter": ["*.py"]
+      },
+      {
+        "from": "../backend/pyproject.toml",
+        "to": "backend/pyproject.toml"
+      },
+      {
+        "from": "../backend/uv.lock",
+        "to": "backend/uv.lock"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "assets/icon.ico",
+      "extraResources": [
+        {
+          "from": ".stage/win/uv.exe",
+          "to": "bin/uv.exe"
+        },
+        {
+          "from": "../THIRD_PARTY_LICENSES.md",
+          "to": "THIRD_PARTY_LICENSES.md"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Finance",
+      "maintainer": "Chronos <chronos@localhost>"
+    }
+  }
+}
